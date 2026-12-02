@@ -11,8 +11,8 @@ process owns the single installed copy.
 
 Peer floors (`trade-engine >=3.16.0`, `websocket-engine >=0.3.0`) cover every real consumer tree.
 The client path is verified down to those floors (volume-breaker / ma-chaser); the collection
-core and the embedded source are developed and exercised against `trade-engine ^3.21` /
-`websocket-engine 0.6` (feeder server, rubber) — on older engines the undergrown-backfill anchor
+core and the embedded source are developed and exercised against `trade-engine ^3.28` /
+`websocket-engine 0.6.2` (feeder server, rubber) — on older engines the undergrown-backfill anchor
 (`launchTimestamp`) may be absent and that self-heal quietly stands down (guarded, not a crash).
 
 ## Use from a strategy app
@@ -49,6 +49,9 @@ const source = await createEmbeddedMarketDataSource({
   exchangeSecret,
   interval: '30m',
   onNotify: (message) => notifier.sendMessage(message),
+  // optional: per-symbol issues (persistentStaleSymbol / symbolLoadFailed / symbolBackfillStuck);
+  // never sent to onNotify — the host dedups/batches them itself
+  onSymbolIssue: ({ symbol, reason }) => symbolIssueDigest.add(symbol, reason),
 });
 
 await source.waitUntilReady(180_000);

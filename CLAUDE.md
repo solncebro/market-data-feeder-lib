@@ -13,7 +13,7 @@ standalone server needs its own installed dependencies. This package is publishe
 engines are peer dependencies. Peer floors (`trade-engine >=3.16.0`, `websocket-engine >=0.3.0`)
 cover every real consumer tree: the client path is verified down to the floors (volume-breaker /
 ma-chaser hold those versions), the collection core / embedded source are exercised against
-`^3.21` / `0.6` (feeder server, rubber).
+`^3.28` / `0.6.2` (feeder server, rubber).
 
 What lives here:
 - **Collection core (`MarketDataManager`, `src/source/`)** — the only component actually
@@ -70,12 +70,12 @@ directly, and a hand-picked export list would silently lag behind what it actual
 
 ## Embedded source (`src/embedded/embeddedMarketDataSource.ts`)
 
-For a machine where ONE app is the only consumer, a separate feeder process doubles the RAM: the server buffer and the client mirror hold the same `KLINE_BUFFER_SIZE` klines per symbol, plus a second Node runtime and the WS/JSON hop. `createEmbeddedMarketDataSource({ exchangeName, exchangeApiKey, exchangeSecret, interval, onNotify? })` runs the core in-process instead: it builds its **own** `ExchangeConnector` (kline watchdog tuned with the same `KLINE_WATCHDOG_*` constants as `feeder.ts`, so market data never shares a connector with the host's order path), a dedicated `RateLimitedRequestQueue` (`resolveBackfillRequestsPerSecond`) and one `MarketDataManager`, and wraps them in `EmbeddedMarketDataSource` — a thin adapter implementing the client-side `MarketDataSource` contract:
+For a machine where ONE app is the only consumer, a separate feeder process doubles the RAM: the server buffer and the client mirror hold the same `KLINE_BUFFER_SIZE` klines per symbol, plus a second Node runtime and the WS/JSON hop. `createEmbeddedMarketDataSource({ exchangeName, exchangeApiKey, exchangeSecret, interval, onNotify?, onSymbolIssue? })` runs the core in-process instead: it builds its **own** `ExchangeConnector` (kline watchdog tuned with the same `KLINE_WATCHDOG_*` constants as `feeder.ts`, so market data never shares a connector with the host's order path), a dedicated `RateLimitedRequestQueue` (`resolveBackfillRequestsPerSecond`) and one `MarketDataManager`, and wraps them in `EmbeddedMarketDataSource` — a thin adapter implementing the client-side `MarketDataSource` contract:
 
 - Delegating read API + pass-through `klineClosed`/`klineUpdated`/`klineUpdatedTick`/`symbolAdded`/`symbolRemoved`.
 - `streamSilent` → `connectionLost(reason)`, `streamResumed` → `connectionRestored`: exchange-stream silence is the embedded counterpart of losing the feeder socket, so host-side guards (e.g. trade-engine's `FeederConnectionGuard`) work unchanged. `isStale()` reads `getStreamLiveness().isStreamSilent` (flips after `SILENCE_THRESHOLD_MS` = 45s — stricter than the client's closed-only `interval + 45s`).
 - `waitUntilReady(timeoutMs)` = `start()` + `loadAllSymbols()` under `withTimeout`, then arms the hourly `syncAllSymbols` scheduler (`SYMBOL_LIST_SYNC_INTERVAL_MS` — in the standalone process that timer lives in `FeederServer.startSymbolListSync`; without the adapter's own timer the embedded universe would freeze at its startup composition).
-- Whole-source degradations (`sourceMassStale`/`sourceMassStaleRecovered`/`symbolSyncAnomaly`) go to `onNotify`; per-symbol issues stay in the core's own logs (no health-monitor dedup/batching here, so per-symbol forwarding would spam the channel).
+- Whole-source degradations (`sourceMassStale`/`sourceMassStaleRecovered`/`symbolSyncAnomaly`) go to `onNotify`; per-symbol issues (`persistentStaleSymbol`/`symbolLoadFailed`/`symbolBackfillStuck`) never go to `onNotify` (no health-monitor dedup/batching here, so per-symbol forwarding would spam the channel) — the host receives them only through the optional `onSymbolIssue({ symbol, reason })` callback (`SymbolIssueArgs`, `reason` = the core event name) and does its own dedup/batching; without the callback they stay in the core's own logs.
 - `shutdown()` (idempotent): stop the sync scheduler → `manager.shutdown()` → tear down its own connector.
 
 The standalone server topology is untouched — pick per machine: shared feeder process for many consumers, embedded core for one. First consumer: rubber (`MARKET_DATA_SOURCE=embedded`).
@@ -102,9 +102,9 @@ The standalone server topology is untouched — pick per machine: shared feeder 
 
 `yarn build` (lint + test + `tsc`) · `yarn lint` / `yarn typecheck` (`tsc --noEmit`) · `yarn test` / `yarn test:watch`.
 
-Publishing is done by the owner (`prepublishOnly` runs the full build). Until 0.1.0 is published,
-consumers hold a built copy of `dist/` in their `node_modules` (copied directly, never packed
-into a tarball) — any `yarn install` on their side wipes it.
+Publishing is done by the owner (`prepublishOnly` runs the full build). 0.1.0 was published on
+2026-08-26; consumers install it from the registry by version — no hand-copied `dist/` in their
+`node_modules` any more.
 
 ## `src/` structure
 

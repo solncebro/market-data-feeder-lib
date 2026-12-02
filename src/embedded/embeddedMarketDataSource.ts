@@ -10,7 +10,7 @@ import { MarketDataManager } from '../source/marketDataManager.js';
 import { startIntervalScheduler } from '../utils/intervalScheduler.js';
 import type { IntervalSchedulerHandle } from '../utils/intervalScheduler.js';
 import { withTimeout } from '../utils/timeout.js';
-import type { CreateEmbeddedMarketDataSourceArgs, EmbeddedMarketDataSourceArgs } from './embeddedMarketDataSource.types.js';
+import type { CreateEmbeddedMarketDataSourceArgs, EmbeddedMarketDataSourceArgs, SymbolIssueArgs } from './embeddedMarketDataSource.types.js';
 
 // In-process replacement for MarketDataClient: the same MarketDataSource contract served straight
 // from the feeder core, so a single-app host skips the second process, the WS/JSON hop and the
@@ -18,6 +18,7 @@ import type { CreateEmbeddedMarketDataSourceArgs, EmbeddedMarketDataSourceArgs }
 class EmbeddedMarketDataSource extends EventEmitter implements MarketDataSource {
   private readonly source: FeederSource;
   private readonly onNotify: (message: string) => void;
+  private readonly onSymbolIssue: (args: SymbolIssueArgs) => void;
   private readonly teardownConnection: () => Promise<void> | void;
   private symbolSyncSchedulerHandle: IntervalSchedulerHandle | null = null;
   private isShutDown: boolean = false;
@@ -26,6 +27,7 @@ class EmbeddedMarketDataSource extends EventEmitter implements MarketDataSource 
     super();
     this.source = args.source;
     this.onNotify = args.onNotify ?? (() => undefined);
+    this.onSymbolIssue = args.onSymbolIssue ?? (() => undefined);
     this.teardownConnection = args.teardownConnection ?? (() => undefined);
     this.forwardSourceEvents();
   }
@@ -118,8 +120,11 @@ class EmbeddedMarketDataSource extends EventEmitter implements MarketDataSource 
     this.source.on('streamResumed', () => this.emit('connectionRestored'));
 
     // Whole-source degradations reach the operator directly (the standalone feeder routes them to
-    // its health monitor + Telegram); per-symbol issues stay in the core's own logs — hundreds of
+    // its health monitor + Telegram); per-symbol issues go only to the optional onSymbolIssue callback — hundreds of
     // symbols would spam the notify channel without the monitor's dedup/batching.
+    this.source.on('persistentStaleSymbol', (symbol) => this.onSymbolIssue({ symbol, reason: 'persistentStaleSymbol' }));
+    this.source.on('symbolLoadFailed', (symbol) => this.onSymbolIssue({ symbol, reason: 'symbolLoadFailed' }));
+    this.source.on('symbolBackfillStuck', (symbol) => this.onSymbolIssue({ symbol, reason: 'symbolBackfillStuck' }));
     this.source.on('sourceMassStale', (staleCount, symbolCount) => this.onNotify(`Embedded market data: MASS STALE — ${staleCount}/${symbolCount} symbols without fresh klines`));
     this.source.on('sourceMassStaleRecovered', (staleCount, symbolCount) => this.onNotify(`Embedded market data: mass stale recovered (${staleCount}/${symbolCount} still stale)`));
     this.source.on('symbolSyncAnomaly', (deferredCount, symbolCount) => this.onNotify(`Embedded market data: symbol sync anomaly — exchange list dropped ${deferredCount}/${symbolCount} symbols, removals deferred`));
@@ -153,6 +158,7 @@ async function createEmbeddedMarketDataSource(args: CreateEmbeddedMarketDataSour
   return new EmbeddedMarketDataSource({
     source,
     onNotify: args.onNotify,
+    onSymbolIssue: args.onSymbolIssue,
     teardownConnection: () => exchangeConnector.disconnect(),
   });
 }

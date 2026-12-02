@@ -240,6 +240,24 @@ describe('EmbeddedMarketDataSource', () => {
     expect(notifySpy.mock.calls[0][0]).toContain('30/100');
   });
 
+  it('reports per-symbol issues to onSymbolIssue and not to onNotify', () => {
+    const fake = new FakeFeederSource();
+    const notifySpy = vi.fn();
+    const symbolIssueSpy = vi.fn();
+    new EmbeddedMarketDataSource({ source: fake, onNotify: notifySpy, onSymbolIssue: symbolIssueSpy });
+
+    fake.emit('persistentStaleSymbol', 'BTCUSDT');
+    fake.emit('symbolLoadFailed', 'ETHUSDT');
+    fake.emit('symbolBackfillStuck', 'XRPUSDT');
+
+    expect(symbolIssueSpy.mock.calls.map((call) => call[0])).toEqual([
+      { symbol: 'BTCUSDT', reason: 'persistentStaleSymbol' },
+      { symbol: 'ETHUSDT', reason: 'symbolLoadFailed' },
+      { symbol: 'XRPUSDT', reason: 'symbolBackfillStuck' },
+    ]);
+    expect(notifySpy).not.toHaveBeenCalled();
+  });
+
   it('delegates reads to the core', () => {
     const fake = new FakeFeederSource();
     const adapter = new EmbeddedMarketDataSource({ source: fake });
