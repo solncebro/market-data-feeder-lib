@@ -13,6 +13,7 @@ export * from './protocol/messages.types.js';
 export * from './source/gapRepair.js';
 export * from './source/indicators.js';
 export * from './source/marketDataManager.js';
+export * from './source/marketDataManager.types.js';
 export * from './source/massStale.js';
 export * from './source/symbolListDelta.js';
 export * from './source/symbolListDelta.types.js';

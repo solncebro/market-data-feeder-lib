@@ -9,9 +9,8 @@ package. Consumers embed this library into their own process, so the shared engi
 (`@solncebro/trade-engine`, `@solncebro/websocket-engine`) are peer dependencies — the host
 process owns the single installed copy.
 
-Peer floors (`trade-engine >=3.16.0`, `websocket-engine >=0.3.0`) cover every real consumer tree.
-The client path is verified down to those floors (volume-breaker / ma-chaser); the collection
-core and the embedded source are developed and exercised against `trade-engine ^3.28` /
+Peer floors (`trade-engine >=3.29.0 <4.0.0`, `websocket-engine >=0.3.0`) cover every real consumer tree.
+The collection core and the embedded source are developed and exercised against `trade-engine ^3.29` /
 `websocket-engine 0.6.2` (feeder server, rubber) — on older engines the undergrown-backfill anchor
 (`launchTimestamp`) may be absent and that self-heal quietly stands down (guarded, not a crash).
 
@@ -52,6 +51,10 @@ const source = await createEmbeddedMarketDataSource({
   // optional: per-symbol issues (persistentStaleSymbol / symbolLoadFailed / symbolBackfillStuck);
   // never sent to onNotify — the host dedups/batches them itself
   onSymbolIssue: ({ symbol, reason }) => symbolIssueDigest.add(symbol, reason),
+  // optional: take trade symbols and tickers from an already initialized connector
+  marketDataLeader: orderConnector,
+  // optional (default true): false — moving averages are recalculated only on a closed kline
+  shouldRecalculateMaOnUnclosedKline: false,
 });
 
 await source.waitUntilReady(180_000);
@@ -59,5 +62,5 @@ await source.waitUntilReady(180_000);
 // on teardown: await source.shutdown()  (stops watchdogs, unsubscribes, closes its own connector)
 ```
 
-The factory creates its **own** `ExchangeConnector` (kline watchdog tuned like the standalone feeder) so market-data traffic never shares a connector with the host's order path. Exchange-stream silence maps to `connectionLost`/`connectionRestored`, `isStale()` flips after 45s of silence, and the hourly listing/delisting sync runs inside the adapter. The standalone server topology is untouched — pick per machine: shared feeder process for many consumers, embedded core for one.
+The factory creates its **own** `ExchangeConnector` for the futures market only (`marketType: Futures` — no spot lists, tickers or streams; kline watchdog tuned like the standalone feeder) so market-data traffic never shares a connector with the host's order path. Exchange-stream silence maps to `connectionLost`/`connectionRestored`, `isStale()` flips after 45s of silence, and the hourly listing/delisting sync runs inside the adapter. The standalone server topology is untouched — pick per machine: shared feeder process for many consumers, embedded core for one.
 

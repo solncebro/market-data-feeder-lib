@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 
-import { ExchangeConnector, RateLimitedRequestQueue, logger } from '@solncebro/trade-engine';
+import { ExchangeConnector, MarketTypeEnum, RateLimitedRequestQueue, logger } from '@solncebro/trade-engine';
 
 import type { Kline, KlineInterval, MaValues, StaleSymbolInfo } from '../domain/marketData.types.js';
 import type { MarketDataSource } from '../client/marketDataSource.types.js';
@@ -134,7 +134,8 @@ class EmbeddedMarketDataSource extends EventEmitter implements MarketDataSource 
 async function createEmbeddedMarketDataSource(args: CreateEmbeddedMarketDataSourceArgs): Promise<EmbeddedMarketDataSource> {
   const exchangeConnector = new ExchangeConnector(
     args.exchangeName,
-    { apiKey: args.exchangeApiKey, secret: args.exchangeSecret },
+    // The manager reads futures only, so the connection must not load or poll spot.
+    { apiKey: args.exchangeApiKey, secret: args.exchangeSecret, marketType: MarketTypeEnum.Futures },
     (message: string) => logger.warn({ message }, `[EmbeddedMarketData] transport notify: ${message}`),
     undefined,
     {
@@ -146,6 +147,10 @@ async function createEmbeddedMarketDataSource(args: CreateEmbeddedMarketDataSour
     },
   );
 
+  if (args.marketDataLeader !== undefined) {
+    exchangeConnector.shareMarketDataFrom(args.marketDataLeader);
+  }
+
   await exchangeConnector.initialize();
 
   const backfillQueue = new RateLimitedRequestQueue({
@@ -153,7 +158,9 @@ async function createEmbeddedMarketDataSource(args: CreateEmbeddedMarketDataSour
     intervalMs: 1000,
     loggerLabel: '[EmbeddedMarketData:backfill]',
   });
-  const source = new MarketDataManager(exchangeConnector, args.interval, backfillQueue);
+  const source = new MarketDataManager(exchangeConnector, args.interval, backfillQueue, {
+    shouldRecalculateMaOnUnclosedKline: args.shouldRecalculateMaOnUnclosedKline,
+  });
 
   return new EmbeddedMarketDataSource({
     source,

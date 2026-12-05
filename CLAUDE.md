@@ -10,10 +10,9 @@
 exists because the two roles have opposite dependency needs — a library must borrow the shared
 engines from its host (one copy of `trade-engine`/`websocket-engine` per process), while the
 standalone server needs its own installed dependencies. This package is published; the shared
-engines are peer dependencies. Peer floors (`trade-engine >=3.16.0`, `websocket-engine >=0.3.0`)
-cover every real consumer tree: the client path is verified down to the floors (volume-breaker /
-ma-chaser hold those versions), the collection core / embedded source are exercised against
-`^3.28` / `0.6.2` (feeder server, rubber).
+engines are peer dependencies. Peer floors (`trade-engine >=3.29.0 <4.0.0`, `websocket-engine >=0.3.0`)
+cover every real consumer tree; the collection core / embedded source are exercised against
+`^3.29` / `0.6.2` (feeder server, rubber).
 
 What lives here:
 - **Collection core (`MarketDataManager`, `src/source/`)** — the only component actually
@@ -70,7 +69,7 @@ directly, and a hand-picked export list would silently lag behind what it actual
 
 ## Embedded source (`src/embedded/embeddedMarketDataSource.ts`)
 
-For a machine where ONE app is the only consumer, a separate feeder process doubles the RAM: the server buffer and the client mirror hold the same `KLINE_BUFFER_SIZE` klines per symbol, plus a second Node runtime and the WS/JSON hop. `createEmbeddedMarketDataSource({ exchangeName, exchangeApiKey, exchangeSecret, interval, onNotify?, onSymbolIssue? })` runs the core in-process instead: it builds its **own** `ExchangeConnector` (kline watchdog tuned with the same `KLINE_WATCHDOG_*` constants as `feeder.ts`, so market data never shares a connector with the host's order path), a dedicated `RateLimitedRequestQueue` (`resolveBackfillRequestsPerSecond`) and one `MarketDataManager`, and wraps them in `EmbeddedMarketDataSource` — a thin adapter implementing the client-side `MarketDataSource` contract:
+For a machine where ONE app is the only consumer, a separate feeder process doubles the RAM: the server buffer and the client mirror hold the same `KLINE_BUFFER_SIZE` klines per symbol, plus a second Node runtime and the WS/JSON hop. `createEmbeddedMarketDataSource({ exchangeName, exchangeApiKey, exchangeSecret, interval, onNotify?, onSymbolIssue?, marketDataLeader?, shouldRecalculateMaOnUnclosedKline? })` runs the core in-process instead: it builds its **own** `ExchangeConnector` for the futures market only (`marketType: Futures` — no spot lists, tickers or streams; kline watchdog tuned with the same `KLINE_WATCHDOG_*` constants as `feeder.ts`, so market data never shares a connector with the host's order path; with `marketDataLeader` it takes trade symbols and tickers from that already initialized connector via `shareMarketDataFrom`), a dedicated `RateLimitedRequestQueue` (`resolveBackfillRequestsPerSecond`) and one `MarketDataManager` (fourth constructor argument `MarketDataManagerSettingsArgs`: `shouldRecalculateMaOnUnclosedKline`, default `true`; `false` — moving averages are recalculated only on a closed kline, unclosed-kline updates carry the last calculated values, the last-update timestamp is still written), and wraps them in `EmbeddedMarketDataSource` — a thin adapter implementing the client-side `MarketDataSource` contract:
 
 - Delegating read API + pass-through `klineClosed`/`klineUpdated`/`klineUpdatedTick`/`symbolAdded`/`symbolRemoved`.
 - `streamSilent` → `connectionLost(reason)`, `streamResumed` → `connectionRestored`: exchange-stream silence is the embedded counterpart of losing the feeder socket, so host-side guards (e.g. trade-engine's `FeederConnectionGuard`) work unchanged. `isStale()` reads `getStreamLiveness().isStreamSilent` (flips after `SILENCE_THRESHOLD_MS` = 45s — stricter than the client's closed-only `interval + 45s`).
@@ -98,7 +97,7 @@ The standalone server topology is untouched — pick per machine: shared feeder 
 | TypeScript | ^5.7, strict |
 | Transport (client) | `@solncebro/websocket-engine` (`ReliableWebSocket`) — peer dependency |
 | Exchange | `@solncebro/trade-engine` (`ExchangeConnector`, `logger`, `ExchangeNameEnum`) — peer dependency |
-| Tests | vitest (`src/__tests__/unit/`, 24 files) |
+| Tests | vitest (`src/__tests__/unit/`, 26 files) |
 
 `yarn build` (lint + test + `tsc`) · `yarn lint` / `yarn typecheck` (`tsc --noEmit`) · `yarn test` / `yarn test:watch`.
 
@@ -120,6 +119,7 @@ src/
     feederSource.types.ts         # FeederSource (canonical-source contract) + StreamLiveness
     managedSource.types.ts        # ManagedSource + SymbolLoadOutcome (the registry-facing half of the contract)
   source/
+    marketDataManager.types.ts    # MarketDataManagerSettingsArgs (manager settings, fourth constructor argument)
     marketDataManager.ts          # canonical source: subscriptions/buffer/MA/staleness/sync/liveness getters + volume24h refresh scheduler + mass-stale detector + gap repair
     indicators.ts                 # calculateAllMaValues (SMA 25/50/100/200)
     symbolListDelta.ts + .types.ts # computeSymbolListDelta (added/removed)
@@ -140,7 +140,7 @@ src/
   utils/
     intervalScheduler.ts          # startIntervalScheduler (tick + heartbeat + error handling)
     timeout.ts                    # withTimeout
-  __tests__/unit/                 # vitest (24 files: core, client, embedded, protocol)
+  __tests__/unit/                 # vitest (26 files: core, client, embedded, protocol)
 ```
 
 ## Conventions

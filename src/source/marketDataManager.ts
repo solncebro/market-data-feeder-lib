@@ -15,6 +15,7 @@ import { startIntervalScheduler } from '../utils/intervalScheduler.js';
 import type { IntervalSchedulerHandle } from '../utils/intervalScheduler.js';
 import type { FeederSource, StreamLiveness } from '../domain/feederSource.types.js';
 import type { SymbolLoadOutcome } from '../domain/managedSource.types.js';
+import type { MarketDataManagerSettingsArgs } from './marketDataManager.types.js';
 
 const KLINE_UPDATE_THROTTLE_MS = 5000;
 const STALENESS_CHECK_INTERVAL_MS = 60_000;
@@ -123,9 +124,11 @@ class MarketDataManager extends EventEmitter implements FeederSource {
   private volumeSchedulerHandle: IntervalSchedulerHandle | null = null;
   private readonly lastEmittedVolumeBySymbol: Map<string, number> = new Map();
   private readonly backfillQueue: RateLimitedRequestQueue;
+  private readonly shouldRecalculateMaOnUnclosedKline: boolean;
 
-  constructor(exchangeConnector: ExchangeConnector, interval: KlineInterval, backfillQueue: RateLimitedRequestQueue = DEFAULT_BACKFILL_QUEUE) {
+  constructor(exchangeConnector: ExchangeConnector, interval: KlineInterval, backfillQueue: RateLimitedRequestQueue = DEFAULT_BACKFILL_QUEUE, settings: MarketDataManagerSettingsArgs = {}) {
     super();
+    this.shouldRecalculateMaOnUnclosedKline = settings.shouldRecalculateMaOnUnclosedKline ?? true;
     this.exchangeConnector = exchangeConnector;
     this.tradifiSymbolGate = new TradifiSymbolGate({ connector: exchangeConnector });
     this.interval = interval;
@@ -744,9 +747,16 @@ class MarketDataManager extends EventEmitter implements FeederSource {
 
     if (isMaRecomputeThrottled) {
       maValues = this.maValuesBySymbol.get(symbol) ?? ZERO_MA;
-      this.throttledMaRecomputeCount += 1;
+
+      if (this.shouldRecalculateMaOnUnclosedKline) {
+        this.throttledMaRecomputeCount += 1;
+      }
     } else {
-      maValues = this.recalculateAndStoreMa(symbol, klineList);
+      // The timestamp is written even when the recalculation is off: getLastUpdateTimestamp must not
+      // depend on the option.
+      maValues = this.shouldRecalculateMaOnUnclosedKline
+        ? this.recalculateAndStoreMa(symbol, klineList)
+        : (this.maValuesBySymbol.get(symbol) ?? ZERO_MA);
       this.lastEmittedUpdateBySymbol.set(symbol, { openTimestamp: kline.openTimestamp, emittedAtMs: nowMs });
     }
 
